@@ -37,7 +37,20 @@ ENV PATH="/app/.venv/bin:${PATH}"
 #             official requirements.txt never lists it (verified gap)
 #   imageio - imported by the official generate_video.py; only
 #             imageio-ffmpeg is pinned in requirements.txt
+# Staged install (build #3 fix, 2026-12-09 — see
+# ~/workspace/r2v-research/BUILD2_DIAGNOSIS.md): build #2 failed at the
+# single combined pip install step. flash_attn==2.7.4.post1 ships no wheel
+# for torch 2.8 (PyPI: sdist only; Dao-AILab prebuilt wheels stop at
+# torch 2.7), so it must be compiled from source with torch already
+# installed and visible — hence step 1 installs the torch stack first,
+# step 2 builds flash_attn with --no-build-isolation, and step 3 installs
+# the rest with the flash_attn line removed from requirements.txt (it is
+# already installed by then, so pip will not try to rebuild it).
+# Staging also makes any future failure attributable to one step.
 RUN pip install --no-cache-dir ninja packaging \
+    && pip install --no-cache-dir torch==2.8.0 torchvision==0.23.0
+RUN pip install --no-cache-dir --no-build-isolation flash_attn==2.7.4.post1
+RUN sed -i '/^flash_attn==/d' requirements.txt \
     && pip install --no-cache-dir -r requirements.txt \
     && pip install --no-cache-dir runpod av imageio
 
