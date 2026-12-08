@@ -17,12 +17,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-RUN python3 -m venv .venv
-ENV PATH="/app/.venv/bin:${PATH}"
 
 # Official inference code, pinned to the commit verified on 2026-12-09.
+# NOTE: the clone must happen before anything else creates files in /app
+# (git clone into "." fails on a non-empty directory — this exact ordering
+# bug failed build #1 with exit code 128).
 RUN git clone https://github.com/SkyworkAI/SkyReels-V3.git . \
     && git checkout 28c771e8456341be6a213e3d1133ed1fd19bf75d
+
+RUN python3 -m venv .venv
+ENV PATH="/app/.venv/bin:${PATH}"
 
 # Official dependency pins (requirements.txt of the pinned commit:
 # torch==2.8.0, diffusers==0.34.0, transformers==4.53.2, torchao==0.10.0,
