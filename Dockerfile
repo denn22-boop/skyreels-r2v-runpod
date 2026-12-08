@@ -1,0 +1,49 @@
+# SkyReels-V3 R2V-14B (reference-to-video) as a RunPod Serverless worker.
+# Baked variant: the official inference repo and the ~51.8 GB of model weights
+# are downloaded at image build time, so workers start with everything local
+# (same approach as the Qwen-Image-Edit :baked image). Expect a ~55-60 GB
+# image and set the endpoint's container disk to >= 80 GB.
+FROM nvidia/cuda:12.8.1-devel-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    SKYREELS_MODEL_PATH=/models/SkyReels-V3-R2V-14B
+
+# Ubuntu 24.04 ships Python 3.12, matching the official repo's
+# "Recommended: Python 3.12+, CUDA 12.8+" (README). The devel image provides
+# nvcc, which the flash_attn source build in requirements.txt may need.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-pip python3-venv git ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+RUN python3 -m venv .venv
+ENV PATH="/app/.venv/bin:${PATH}"
+
+# Official inference code, pinned to the commit verified on 2026-12-09.
+RUN git clone https://github.com/SkyworkAI/SkyReels-V3.git . \
+    && git checkout 28c771e8456341be6a213e3d1133ed1fd19bf75d
+
+# Official dependency pins (requirements.txt of the pinned commit:
+# torch==2.8.0, diffusers==0.34.0, transformers==4.53.2, torchao==0.10.0,
+# flash_attn==2.7.4.post1, ...). ninja/packaging speed up the flash_attn build.
+# Extra packages installed explicitly:
+#   runpod  - the Serverless SDK for handler.py
+#   av      - PyAV: skyreels_v3/utils/util.py does `import av` but the
+#             official requirements.txt never lists it (verified gap)
+#   imageio - imported by the official generate_video.py; only
+#             imageio-ffmpeg is pinned in requirements.txt
+RUN pip install --no-cache-dir ninja packaging \
+    && pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir runpod av imageio
+
+# Bake the R2V-14B weights into the image (~51.8 GB: transformer 28.6 GB +
+# umT5-XXL text encoder 22.7 GB + VAE 0.5 GB). Repo id is the one in the
+# official README's model table. NOTE: generate_video.py's MODEL_ID_CONFIG
+# names a different id ("Skywork/SkyReels-V3-Reference2Video"); the handler
+# never uses that default because it always passes the local path below.
+RUN python -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='Skywork/SkyReels-V3-R2V-14B', local_dir='/models/SkyReels-V3-R2V-14B')"
+
+COPY handler.py /app/handler.py
+
+CMD [".venv/bin/python", "-u", "handler.py"]
