@@ -41,15 +41,17 @@ ENV PATH="/app/.venv/bin:${PATH}"
 # ~/workspace/r2v-research/BUILD2_DIAGNOSIS.md): build #2 failed at the
 # single combined pip install step. flash_attn==2.7.4.post1 ships no wheel
 # for torch 2.8 (PyPI: sdist only; Dao-AILab prebuilt wheels stop at
-# torch 2.7), so it must be compiled from source with torch already
-# installed and visible — hence step 1 installs the torch stack first,
-# step 2 builds flash_attn with --no-build-isolation, and step 3 installs
-# the rest with the flash_attn line removed from requirements.txt (it is
-# already installed by then, so pip will not try to rebuild it).
+# torch 2.7), so step 1 installs the torch stack first, step 3 installs
+# the rest with the flash_attn line removed from requirements.txt.
 # Staging also makes any future failure attributable to one step.
-RUN pip install --no-cache-dir ninja packaging \
+# Build #4 fix (2026-12-09): the source build of flash_attn 2.7.4.post1
+# (--no-build-isolation) failed fast in build #3 (exit code 1, ~3 min),
+# so step 2 now installs Dao-AILab's official prebuilt wheel for
+# cu12 + torch 2.8 + cp312 (flash_attn 2.8.3, cxx11abiTRUE matching the
+# official PyPI torch wheels) instead of compiling from source.
+RUN pip install --no-cache-dir ninja packaging psutil \
     && pip install --no-cache-dir torch==2.8.0 torchvision==0.23.0
-RUN pip install --no-cache-dir --no-build-isolation flash_attn==2.7.4.post1
+RUN pip install --no-cache-dir "https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3%2Bcu12torch2.8cxx11abiTRUE-cp312-cp312-linux_x86_64.whl"
 RUN sed -i '/^flash_attn==/d' requirements.txt \
     && pip install --no-cache-dir -r requirements.txt \
     && pip install --no-cache-dir runpod av imageio
