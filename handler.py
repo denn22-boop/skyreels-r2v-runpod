@@ -71,6 +71,8 @@ logging.basicConfig(level=logging.INFO)
 # at request time.
 MODEL_PATH = os.environ.get("SKYREELS_MODEL_PATH", "/models/SkyReels-V3-R2V-14B")
 
+BUILD_TAG = "b6-20261209"  # echoed in every job result/error for diagnosis
+
 FPS = 24  # fixed by the official generate_video() (duration * 24 + 1 frames)
 RESOLUTIONS = ("480P", "540P", "720P")  # generate_video.py --resolution choices
 MAX_REF_IMAGES = 4  # MAX_ALLOWED_REF_IMG_LENGTH in the official pipeline
@@ -177,10 +179,51 @@ def generate(job_input: dict) -> dict:
         pass
 
     start = time.time()
+    resolution_used = resolution
+    fallback_note = None
     try:
         frames = pipe.generate_video(ref_imgs, prompt, duration, seed, resolution=resolution)
     except Exception as e:
-        return {"error": f"generation failed: {e}"}
+        msg = str(e)
+        # GPU-memory / allocator failures (both real generations so far died
+        # with the CUDACachingAllocator NVML assert at 720P): retry once at
+        # the next lower resolution bucket inside the same job, so a single
+        # paid test also answers whether the load is resolution-specific.
+        lower = {"720P": "540P", "540P": "480P"}.get(resolution)
+        if lower and ("CUDACachingAllocator" in msg or "out of memory" in msg.lower()):
+            logging.warning(
+                "generation failed at %s (%s); retrying at %s", resolution, msg, lower
+            )
+            try:
+                import gc
+
+                import torch
+
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+            try:
+                frames = pipe.generate_video(ref_imgs, prompt, duration, seed, resolution=lower)
+                resolution_used = lower
+                fallback_note = f"retried at {lower} after {resolution} failed: {msg}"
+            except Exception as e2:
+                return {
+                    "error": f"generation failed: {e2}",
+                    "worker_build": BUILD_TAG,
+                    "offload": offload,
+                    "low_vram": low_vram,
+                    "resolution_requested": resolution,
+                }
+        else:
+            return {
+                "error": f"generation failed: {e}",
+                "worker_build": BUILD_TAG,
+                "offload": offload,
+                "low_vram": low_vram,
+                "resolution_requested": resolution,
+            }
     inference_time_ms = int((time.time() - start) * 1000)
 
     if not frames:
@@ -209,7 +252,7 @@ def generate(job_input: dict) -> dict:
         except OSError:
             pass
 
-    return {
+    result = {
         "video_base64": base64.b64encode(video_bytes).decode("ascii"),
         "seed": seed,
         "inference_time_ms": inference_time_ms,
@@ -217,7 +260,14 @@ def generate(job_input: dict) -> dict:
         "height": height,
         "fps": FPS,
         "num_frames": num_frames,
+        "worker_build": BUILD_TAG,
+        "offload": offload,
+        "low_vram": low_vram,
+        "resolution_used": resolution_used,
     }
+    if fallback_note:
+        result["resolution_fallback"] = fallback_note
+    return result
 
 
 def handler(job):
