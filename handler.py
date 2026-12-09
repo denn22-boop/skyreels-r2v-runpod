@@ -32,8 +32,13 @@ Job input (JSON):
     "seed": 1234,                            # optional; random when omitted
     "offload": true,                         # optional (default true): CPU
                                              # offload, for 48 GB GPUs
-    "low_vram": false                        # optional (default false): FP8
-                                             # weight-only + block offload
+    "low_vram": true                         # optional (default true since
+                                             # the build #5 fix): FP8
+                                             # weight-only + block offload.
+                                             # The BF16 pipeline OOM-crashed
+                                             # on a 48 GB GPU in the first
+                                             # real generation (PyTorch CUDA
+                                             # caching allocator assert).
   }
 
 Job output:
@@ -150,7 +155,7 @@ def generate(job_input: dict) -> dict:
         seed = int(random.randrange(4294967294))
 
     offload = bool(job_input.get("offload", True))
-    low_vram = bool(job_input.get("low_vram", False))
+    low_vram = bool(job_input.get("low_vram", True))
 
     try:
         ref_imgs = [_decode_ref_image(b) for b in refs_b64]
@@ -158,6 +163,18 @@ def generate(job_input: dict) -> dict:
         return {"error": f"failed to decode a reference image: {e}"}
 
     pipe = get_pipeline(offload, low_vram)
+
+    # Free any fragmented cached blocks before the big allocation.
+    try:
+        import gc
+
+        import torch
+
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
 
     start = time.time()
     try:
@@ -209,6 +226,6 @@ def handler(job):
 
 # Preload the default-mode pipeline at worker startup (the model is ~52 GB;
 # loading it on the first job would blow the request timeout).
-get_pipeline(offload=True, low_vram=False)
+get_pipeline(offload=True, low_vram=True)
 
 runpod.serverless.start({"handler": handler})

@@ -7,7 +7,8 @@ FROM nvidia/cuda:12.8.1-devel-ubuntu24.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
-    SKYREELS_MODEL_PATH=/models/SkyReels-V3-R2V-14B
+    SKYREELS_MODEL_PATH=/models/SkyReels-V3-R2V-14B \
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 # Ubuntu 24.04 ships Python 3.12, matching the official repo's
 # "Recommended: Python 3.12+, CUDA 12.8+" (README). The devel image provides
